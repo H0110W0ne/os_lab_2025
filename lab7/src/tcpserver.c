@@ -1,62 +1,85 @@
+#include <errno.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
-
 #include <sys/socket.h>
-#include <sys/types.h>
 #include <unistd.h>
 
-#define SERV_PORT 10050
-#define BUFSIZE 100
-#define SADDR struct sockaddr
+int main(int argc, char *argv[]) {
+  if (argc != 3) {
+    fprintf(stderr, "Usage: %s <port> <buffer-size>\n", argv[0]);
+    return EXIT_FAILURE;
+  }
 
-int main() {
-  const size_t kSize = sizeof(struct sockaddr_in);
+  char *end;
+  long port = strtol(argv[1], &end, 10);
+  if (*end != '\0' || port < 1 || port > 65535) {
+    fprintf(stderr, "Port must be between 1 and 65535.\n");
+    return EXIT_FAILURE;
+  }
 
-  int lfd, cfd;
-  int nread;
-  char buf[BUFSIZE];
-  struct sockaddr_in servaddr;
-  struct sockaddr_in cliaddr;
+  errno = 0;
+  long size = strtol(argv[2], &end, 10);
+  if (errno == ERANGE || *end != '\0' || size < 1 || size > 1048576) {
+    fprintf(stderr, "Buffer size must be between 1 and 1048576.\n");
+    return EXIT_FAILURE;
+  }
 
-  if ((lfd = socket(AF_INET, SOCK_STREAM, 0)) < 0) {
+  int listener = socket(AF_INET, SOCK_STREAM, 0);
+  if (listener < 0) {
     perror("socket");
-    exit(1);
+    return EXIT_FAILURE;
   }
 
-  memset(&servaddr, 0, kSize);
-  servaddr.sin_family = AF_INET;
-  servaddr.sin_addr.s_addr = htonl(INADDR_ANY);
-  servaddr.sin_port = htons(SERV_PORT);
+  int reuse = 1;
+  if (setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+    perror("setsockopt");
+    return EXIT_FAILURE;
+  }
 
-  if (bind(lfd, (SADDR *)&servaddr, kSize) < 0) {
+  struct sockaddr_in server = {0};
+  server.sin_family = AF_INET;
+  server.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  server.sin_port = htons((unsigned short)port);
+  if (bind(listener, (struct sockaddr *)&server, sizeof(server)) < 0) {
     perror("bind");
-    exit(1);
+    return EXIT_FAILURE;
   }
-
-  if (listen(lfd, 5) < 0) {
+  if (listen(listener, 5) < 0) {
     perror("listen");
-    exit(1);
+    return EXIT_FAILURE;
   }
 
-  while (1) {
-    unsigned int clilen = kSize;
+  char *buf = malloc((size_t)size);
+  if (buf == NULL) {
+    perror("malloc");
+    return EXIT_FAILURE;
+  }
 
-    if ((cfd = accept(lfd, (SADDR *)&cliaddr, &clilen)) < 0) {
+  for (;;) {
+    int client = accept(listener, NULL, NULL);
+    if (client < 0) {
       perror("accept");
-      exit(1);
+      break;
     }
-    printf("connection established\n");
+    puts("connection established");
+    fflush(stdout);
 
-    while ((nread = read(cfd, buf, BUFSIZE)) > 0) {
-      write(1, &buf, nread);
+    ssize_t n;
+    while ((n = read(client, buf, (size_t)size)) > 0) {
+      if (fwrite(buf, 1, (size_t)n, stdout) != (size_t)n || fflush(stdout) == EOF) {
+        perror("stdout");
+        return EXIT_FAILURE;
+      }
     }
-
-    if (nread == -1) {
+    if (n < 0) {
       perror("read");
-      exit(1);
     }
-    close(cfd);
+    // EOF или ошибка завершают работу с этим клиентом.
+    close(client);
   }
+
+  free(buf);
+  close(listener);
+  return EXIT_FAILURE;
 }

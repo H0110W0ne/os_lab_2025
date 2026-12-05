@@ -1,57 +1,77 @@
-#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-#include <arpa/inet.h>
-#include <string.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/types.h>
 #include <unistd.h>
 
-#define SERV_PORT 20001
-#define BUFSIZE 1024
-#define SADDR struct sockaddr
-#define SLEN sizeof(struct sockaddr_in)
-
-int main(int argc, char **argv) {
-  int sockfd, n;
-  char sendline[BUFSIZE], recvline[BUFSIZE + 1];
-  struct sockaddr_in servaddr;
-  struct sockaddr_in cliaddr;
-
-  if (argc != 2) {
-    printf("usage: client <IPaddress of server>\n");
-    exit(1);
+int main(int argc, char *argv[]) {
+  if (argc != 4) {
+    fprintf(stderr, "Usage: %s <server-ip> <port> <buffer-size>\n", argv[0]);
+    return EXIT_FAILURE;
   }
 
-  memset(&servaddr, 0, sizeof(servaddr));
-  servaddr.sin_family = AF_INET;
-  servaddr.sin_port = htons(SERV_PORT);
-
-  if (inet_pton(AF_INET, argv[1], &servaddr.sin_addr) < 0) {
-    perror("inet_pton problem");
-    exit(1);
-  }
-  if ((sockfd = socket(AF_INET, SOCK_DGRAM, 0)) < 0) {
-    perror("socket problem");
-    exit(1);
+  char *end;
+  long port = strtol(argv[2], &end, 10);
+  if (*end != '\0' || port < 1 || port > 65535) {
+    fprintf(stderr, "Port must be between 1 and 65535.\n");
+    return EXIT_FAILURE;
   }
 
-  write(1, "Enter string\n", 13);
+  long size = strtol(argv[3], &end, 10);
+  if (*end != '\0' || size < 1 || size > 65507) {
+    fprintf(stderr, "UDP buffer size must be between 1 and 65507.\n");
+    return EXIT_FAILURE;
+  }
 
-  while ((n = read(0, sendline, BUFSIZE)) > 0) {
-    if (sendto(sockfd, sendline, n, 0, (SADDR *)&servaddr, SLEN) == -1) {
-      perror("sendto problem");
-      exit(1);
+  struct sockaddr_in server = {0};
+  server.sin_family = AF_INET;
+  server.sin_port = htons((unsigned short)port);
+  if (inet_pton(AF_INET, argv[1], &server.sin_addr) != 1) {
+    fprintf(stderr, "Invalid IPv4 address: %s\n", argv[1]);
+    return EXIT_FAILURE;
+  }
+
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) {
+    perror("socket");
+    return EXIT_FAILURE;
+  }
+
+  char *buf = malloc((size_t)size);
+  if (buf == NULL) {
+    perror("malloc");
+    return EXIT_FAILURE;
+  }
+
+  puts("Enter string");
+  fflush(stdout);
+  int status = EXIT_SUCCESS;
+  ssize_t n;
+  while ((n = read(STDIN_FILENO, buf, (size_t)size)) > 0) {
+    if (sendto(fd, buf, (size_t)n, 0, (struct sockaddr *)&server, sizeof(server)) < 0) {
+      perror("sendto");
+      status = EXIT_FAILURE;
+      break;
     }
 
-    if (recvfrom(sockfd, recvline, BUFSIZE, 0, NULL, NULL) == -1) {
-      perror("recvfrom problem");
-      exit(1);
+    // sendto уже использовал буфер, теперь в него можно принять ответ.
+    ssize_t received = recvfrom(fd, buf, (size_t)size, 0, NULL, NULL);
+    if (received < 0) {
+      perror("recvfrom");
+      status = EXIT_FAILURE;
+      break;
     }
-
-    printf("REPLY FROM SERVER= %s\n", recvline);
+    fputs("REPLY FROM SERVER= ", stdout);
+    fwrite(buf, 1, (size_t)received, stdout);
+    putchar('\n');
+    fflush(stdout);
   }
-  close(sockfd);
+  if (n < 0) {
+    perror("read");
+    status = EXIT_FAILURE;
+  }
+
+  free(buf);
+  close(fd);
+  return status;
 }
