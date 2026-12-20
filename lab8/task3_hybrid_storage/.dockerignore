@@ -1,0 +1,6 @@
+__pycache__
+.venv
+*.zip
+*.db
+ARCHITECTURE.md
+test_hybrid_storage.py

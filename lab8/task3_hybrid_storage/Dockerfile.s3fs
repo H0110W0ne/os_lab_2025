@@ -1,0 +1,9 @@
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    fuse s3fs python3 python3-boto3 ca-certificates util-linux
+WORKDIR /opt/hybrid
+COPY app ./app
+COPY scripts/s3fs-entrypoint.sh /entrypoint.sh
+RUN mkdir -p /data/hot /data/warm /data/meta
+ENV PYTHONUNBUFFERED=1
+ENTRYPOINT ["/bin/sh", "/entrypoint.sh"]

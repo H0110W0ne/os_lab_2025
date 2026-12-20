@@ -1,0 +1,6 @@
+__pycache__/
+.venv/
+*.pyc
+metadata.json
+events.jsonl
+manager.lock

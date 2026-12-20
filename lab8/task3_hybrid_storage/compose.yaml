@@ -1,0 +1,50 @@
+name: lab8-task3
+services:
+  minio:
+    build:
+      context: .
+      dockerfile: Dockerfile.minio
+    image: lab8-minio:2025-10-15
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: lab8hybrid
+      MINIO_ROOT_PASSWORD: lab8-hybrid-test-2026
+    # API доступен только по имени minio в сети Compose.
+    # Консоль опционально доступна на loopback, не на публичном порту.
+    ports:
+      - "127.0.0.1:9003:9001"
+    volumes:
+      - minio_data:/data
+  s3fs:
+    build:
+      context: .
+      dockerfile: Dockerfile.s3fs
+    init: true
+    depends_on:
+      - minio
+    # Только точечные разрешения для FUSE внутри удалённого контейнера.
+    # Не используем privileged: true и не подключаем системные папки.
+    cap_add:
+      - SYS_ADMIN
+    devices:
+      - /dev/fuse:/dev/fuse
+    environment:
+      LAB_S3_ENDPOINT: http://minio:9000
+      LAB_ACCESS_KEY: lab8hybrid
+      LAB_SECRET_KEY: lab8-hybrid-test-2026
+      LAB_WARM_BUCKET: hybrid-warm
+      LAB_COLD_BUCKET: hybrid-archive
+    volumes:
+      - hot_data:/data/hot
+      - metadata:/data/meta
+    healthcheck:
+      test: ["CMD", "mountpoint", "-q", "/data/warm"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 45s
+    stop_grace_period: 20s
+volumes:
+  minio_data:
+  hot_data:
+  metadata:
